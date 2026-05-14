@@ -1,0 +1,89 @@
+name: Build Mac DMG
+
+on:
+  push:
+    branches: [ main ]
+
+jobs:
+  build-mac:
+    runs-on: macos-latest
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v3
+
+      - name: Set up Python
+        uses: actions/setup-python@v4
+        with:
+          python-version: '3.11'
+
+      - name: Install dependencies
+        run: |
+          pip install pygame pyinstaller
+
+      - name: Fix asset paths in game.py
+        run: |
+          sed -i '' 's|BASE = r"C:\\Users\\danie\\OneDrive\\Desktop\\aigame"|BASE = os.path.dirname(os.path.abspath(__file__))|g' aigame/game.py || true
+          sed -i '' 's|BASE = r'"'"'C:\\Users\\danie\\OneDrive\\Desktop\\aigame'"'"'|BASE = os.path.dirname(os.path.abspath(__file__))|g' aigame/game.py || true
+
+      - name: Build with PyInstaller
+        run: |
+          cd aigame
+          pyinstaller --onedir --windowed \
+            --name "ChloeGame" \
+            --add-data "german.jpg:." \
+            --add-data "moshi.png:." \
+            --add-data "skelton.png:." \
+            --add-data "wizzy.jpg:." \
+            --add-data "minecraftia:minecraftia" \
+            --add-data "Nature Landscapes Free Pixel Art:Nature Landscapes Free Pixel Art" \
+            --add-data "Pixelart Grasslands:Pixelart Grasslands" \
+            --add-data "Free Pixel Art Forest:Free Pixel Art Forest" \
+            game.py
+
+      - name: Fix game.py BASE path for bundled app
+        run: |
+          cd aigame
+          python3 - <<'EOF'
+          import re
+
+          with open("game.py", "r") as f:
+              content = f.read()
+
+          new_base = '''import sys as _sys
+          if getattr(_sys, "frozen", False):
+              BASE = _sys._MEIPASS
+          else:
+              BASE = os.path.dirname(os.path.abspath(__file__))'''
+
+          content = re.sub(r'BASE\s*=\s*r?"?C:\\\\.*?aigame"?', 'BASE = _get_base()', content)
+
+          helper = '''
+          def _get_base():
+              import sys as _s
+              if getattr(_s, "frozen", False):
+                  return _s._MEIPASS
+              return os.path.dirname(os.path.abspath(__file__))
+          '''
+          content = "import os\n" + helper + content
+
+          with open("game_fixed.py", "w") as f:
+              f.write(content)
+          EOF
+
+      - name: Create DMG
+        run: |
+          mkdir -p dmg_contents
+          cp -r aigame/dist/ChloeGame.app dmg_contents/
+          hdiutil create \
+            -volname "The Chloe Game" \
+            -srcfolder dmg_contents \
+            -ov \
+            -format UDZO \
+            ChloeGame.dmg
+
+      - name: Upload DMG
+        uses: actions/upload-artifact@v3
+        with:
+          name: ChloeGame-Mac
+          path: ChloeGame.dmg
